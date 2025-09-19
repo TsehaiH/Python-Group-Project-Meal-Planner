@@ -1,0 +1,333 @@
+#   Final Project: Nutrition Dashboard
+#   Group 5
+#   Kelsey Wagner, Jessica Souder, and Tsehai Hicks
+#   MGS 627
+
+#  Our nutrition dashboard provides an easy way to see the protein, carbs, and fats in any of the selected foods. 
+#  Users can choose a meal type and instantly get recommended options, or build a complete course meal by selecting 
+#  foods from different food groups. This makes it simple to check full meals for dietary goals. 
+#  Our main KPIs were:
+#  Macronutrient Ratio: Shows the balance of protein, carbs, and fats
+#  Meal Composition Score: Measures how well a meal aligns with nutritional guidelines. 
+#  Food Variety Index: Encouraged balanced eating through diverse food choices
+#  This tool is ideal for fitness apps, meal delivery services, and healthcare professionals, turning complex nutrition data into clear,
+#  actionable insights. 
+#  For the code to run please generate an API from Nutrion IX
+
+import requests                                                #Import necessary packages
+import pandas as pd
+
+app_id = 'enter your API id here'                               #Credentials for nutrition xi API
+api_key = 'enter your API key here'                             #An API key is necessary for running this program
+url = 'https://trackapi.nutritionix.com/v2/natural/nutrients'
+
+
+headers = {                                                    #Endpoint and headers for API authentication
+    'x-app-id': app_id,
+    'x-app-key': api_key,
+    'Content-Type': 'application/json'
+}
+
+query = {                                                      #Set query parameters in order to get a response from the key
+    'query': '1 medium apple'
+}
+
+
+response = requests.post(url, headers=headers, json=query)              #Makes the request for API
+data = response.json()
+
+
+df = pd.json_normalize(data['foods'])                                    #We create a Data Frame for the category 'foods' including 
+print(df[['food_name', 'nf_calories', 'nf_total_fat', 'nf_protein']])    #the name of the food, calories, total fats, and protein
+
+def get_nutrition(query_text):                                                      #A function is created to get nutrition details for 'foods'
+    response = requests.post(url, headers=headers, json={'query': query_text})
+    return pd.json_normalize(response.json()['foods'])
+
+grouped_foods = {                                                                   #A dictionary is created to give key values for food groups
+    'Fruits': ['apple', 'banana', 'orange', 'grapes', 'avocado'],
+    'Vegetables': ['broccoli', 'carrot', 'spinach', 'potato','cucumber'],
+    'Proteins': ['chicken breast', 'salmon', 'ground beef', 'tofu', 'egg'],
+    'Grains': ['rice', 'quinoa', 'bread', 'pasta', 'oatmeal'],
+    'Dairy & Nuts': ['milk', 'yogurt', 'cheddar cheese', 'almonds', 'peanut butter']
+}
+grouped_foods_df=pd.DataFrame(grouped_foods)
+
+food_type = {                                                                        #Reverse the grouped dictionary into a flat mapping to add a column with the food type names
+    food: group
+    for group, foods in grouped_foods.items()
+    for food in foods
+}
+
+all_data = []                                                                       #An empty list is created to store data for all foods
+
+for category, foods in grouped_foods_df.items():                                    #This for loop cycles through each category and different foods to retrieve nutrition information
+    for food in foods:                                                              #for each item. The data is then appended to the list
+        response = requests.post(url, headers=headers, json={'query': food})
+        if response.status_code == 200:
+            food_data = response.json()['foods'][0]
+            food_data['category'] = category
+            all_data.append(food_data)
+
+df = pd.json_normalize(all_data)                                                    #We then create a Data Frame for the list
+df['food_type'] = df['food_name'].map(food_type)                                    #Adding the food_type column
+
+fruits_df = df[df['food_type'] == 'Fruits']                                        #Create a DataFrame for each food type
+vegetables_df = df[df['food_type'] == 'Vegetables']
+proteins_df = df[df['food_type'] == 'Proteins']
+grains_df = df[df['food_type'] == 'Grains']
+dairy_nuts_df = df[df['food_type'] == 'Dairy&Nuts']
+
+import plotly.express as px
+
+fig = px.bar(df, x='food_name', y='nf_calories', title='Calories per Food Item')            #A bar chart is created with the relationship of food (food_name)
+fig.show()                                                                                  #vs. calories (nf_calories)
+
+fig = px.bar(df, x='food_name', y=['nf_protein', 'nf_total_fat', 'nf_total_carbohydrate'],  #A stacked bar chart is created to visualize macronutrients for each food item
+             title='Macronutrient Breakdown', barmode='group')                              #Macronutrients include protein, total fats, and total carbohydrates
+fig.show()                                                                                  #Shows the bar chart
+
+
+fruit_fig = px.bar(fruits_df, x='food_name', y='nf_calories')                               #We create bar charts for each type of foods which is;
+fruit_fig.show()                                                                            #Fruits, Vegetables, Proteins, Grains, Dairy and Nuts
+
+veg_fig = px.bar(vegetables_df, x='food_name', y='nf_calories')
+veg_fig.show()
+
+proteins_fig = px.bar(proteins_df, x='food_name', y = 'nf_calories')
+proteins_fig.show()
+
+grains_fig = px.bar(grains_df, x='food_name', y = 'nf_calories')
+grains_fig.show()
+
+dairy_nuts_fig = px.bar(dairy_nuts_df, x='food_name', y = 'nf_calories')
+dairy_nuts_fig.show()
+
+fruits_df = df[df['food_type'] == 'Fruits']                         #We make specific dataframes for each food group
+vegetables_df = df[df['food_type'] == 'Vegetables']                 #so that we can use each group in our plots and dashboard
+proteins_df = df[df['food_type'] == 'Proteins']                     #Note: These DatFrames will be used in our full meal dashboard
+grains_df = df[df['food_type'] == 'Grains']
+dairy_nuts_df = df[df['food_type'] == 'Dairy&Nuts']
+
+
+import dash                                                                             #Import packages in order to create a dashboard
+from dash import dcc, html
+from dash.dependencies import Input, Output
+import plotly.express as px
+
+#Nutrition Dashboard: Macronutrient Ratio
+app = dash.Dash()                                                                       #Create an app for the nutrition dashboard
+app.layout = html.Div(children=[                                                        #Creates the layout for the dashboard
+    html.H2("Nutrition Dashboard", style={'textAlign': 'center'}),                      #Title format
+
+    dcc.Dropdown(                                                                       #A dropdown is created so users can select which food item
+        id='food_dropdown',                                                             #they would like to see the nutrition information for
+        options=[{'label': food, 'value': food} for food in df['food_name'].unique()],
+        placeholder="Select a food item",
+        style={'width': '50%', 'margin': 'auto'}
+    ),
+
+    dcc.Graph(id='nutrient_graph'),                                                    #Shows the bar chart for macronutrients
+    dcc.Graph(id='nutrient_pie')
+])
+
+@app.callback(                                                                         #Sets the input and output of the callback to link the dropdown to the graphs
+    [Output(component_id='nutrient_graph', component_property='figure'),
+     Output(component_id='nutrient_pie', component_property='figure')],
+    [Input(component_id='food_dropdown', component_property='value')]
+)
+def update_graphs(selected_food):                                                      #An if statement is used to show the users selected food with the right nutrition information
+    if selected_food:                                                                  #for each food item
+        food = df[df['food_name'] == selected_food].iloc[0]                            #When a food item is selected 2 graphs will be shown
+
+        bar_fig = px.bar(                                                              #A bar graph and pie chart is created to show the composition of nutrients for the users selected food
+            x=['Protein', 'Fat', 'Carbs'],
+            y=[food['nf_protein'], food['nf_total_fat'], food['nf_total_carbohydrate']],
+            labels={'x': 'Nutrient', 'y': 'Amount (g)'},
+            title=f'Macronutrient Breakdown: {selected_food}'
+        )
+
+        pie_fig = px.pie(
+            names=['Protein', 'Fat', 'Carbs'],
+            values=[food['nf_protein'], food['nf_total_fat'], food['nf_total_carbohydrate']],
+            title=f'Nutrient Composition: {selected_food}'
+        )
+
+        return bar_fig, pie_fig
+    else:
+        return px.bar(title="Select a food to view nutrients"), px.pie(title="")
+
+if __name__ == '__main__':                                                              #Runs the app
+    app.run(debug=False)                                                                #Remember to press 'Ctrl C' in console after running the dashboard!
+
+
+import dash                                                                             #Import packages in order to create a dashboard
+from dash import dcc, html
+from dash.dependencies import Input, Output
+import plotly.express as px
+
+#Let's build a full meal dashboard: Meal Composition Score
+app=dash.Dash()
+app.layout = html.Div(children=[
+    html.H1('Full Course Meal Dashboard', style={'textAlign': 'center'}),                       #These first few lines create titles for our dropdowns
+    html.H2('Select a Fruit',                                                                   #in our dashboard
+            style={'display': 'inline-block', 'margin': '60px','margin-bottom':'10px'}),
+    html.H2('Select a Vegetable',
+            style={'display': 'inline-block', 'margin': '60px','margin-bottom':'10px'}),
+    html.H2('Select a Protein',
+            style={'display': 'inline-block', 'margin': '60px','margin-bottom':'10px'}),
+    html.H2('Select a Grain',
+            style={'display': 'inline-block', 'margin': '60px','margin-bottom':'10px'}),
+    html.H2('Select a Dairy/Nut',
+            style={'display': 'inline-block', 'margin': '60px','margin-bottom':'10px'}),
+    dcc.Dropdown(id='fruit_dd',
+                 options=[{'label':'apple','value':'apple'},                                            #Lines 121-154 use 'dcc.Dropdown' to create 5 dropdowns
+                          {'label':'banana','value':'banana'},                                          #so a user can select which fruit or protein they want for
+                          {'label':'orange','value':'orange'},                                          #their meal
+                          {'label':'grapes','value':'grapes'},                                          #The 'margin' and '10px' are there to decide the sizing of the
+                          {'label':'avocado','value':'avocado'}],                                       #dropdowns on the dashboard
+                 style={'display':'inline-block','width':'250px','margin':'15px','margin-top':'10px'}),
+    dcc.Dropdown(id='vegetables_dd',
+                 options=[{'label':'broccoli','value':'broccoli'},
+                          {'label':'carrot','value':'carrot'},
+                          {'label':'spinach','value':'spinach'},
+                          {'label':'potato','value':'potato'},
+                          {'label':'cucumber','value':'cucumber'},],
+                 style={'display':'inline-block','width':'250px','margin':'15px','margin-top':'10px'}),
+    dcc.Dropdown(id='proteins_dd',
+                 options=[{'label':'chicken breast','value':'chicken breast'},
+                          {'label':'salmon','value':'salmon'},
+                          {'label':'ground beef','value':'ground Beef'},
+                          {'label':'tofu','value':'tofu'},
+                          {'label':'egg','value':'egg'}],
+                 style={'display':'inline-block','width':'250px','margin':'15px','margin-top':'10px'}),
+    dcc.Dropdown(id='grains_dd',
+                 options=[{'label':'rice','value':'rice'},
+                          {'label':'quinoa','value':'quinoa'},
+                          {'label':'bread','value':'bread'},
+                          {'label':'pasta','value':'pasta'},
+                          {'label':'oatmeal','value':'oatmeal'}],
+                 style={'display':'inline-block','width':'250px','margin':'15px','margin-top':'10px'}),
+    dcc.Dropdown(id='dairy_nuts_dd',
+                 options=[{'label':'milk','value':'milk'},
+                          {'label':'yogurt','value':'yogurt'},
+                          {'label':'cheddar cheese','value':'cheddar cheese'},
+                          {'label':'almonds','value':'almonds'},
+                          {'label':'peanut butter','value':'peanut butter'}],
+                 style={'display':'inline-block','width':'250px','margin':'15px','margin-top':'10px'}),
+    dcc.Graph(id='fruit_graph',style={'display':'inline-block'}),                                           #Graphs we made for each food item is connected to
+    dcc.Graph(id='vegetables_graph',style={'display':'inline-block'}),                                      #the dropdown so that when a user selects a food the corresponding
+    dcc.Graph(id='proteins_graph',style={'display':'inline-block'}),                                        #graph pops up
+    dcc.Graph(id='grains_graph',style={'display':'inline-block'}),
+    dcc.Graph(id='dairy_nuts_graph',style={'display':'inline-block'}),
+    html.Div(id='meal_summary',style={'textAlign':'center','fontSize':'30px','margin':'10px',
+                                      'border':'1px solid black'}),
+])
+@app.callback(                                                          #The @app callback updates outputs based on the
+    Output(component_id='fruit_graph',                                  #change in input. Therefor we need an input and output
+           component_property='figure'),                                #for every food item dropdown and graph
+    Output(component_id='vegetables_graph',
+           component_property='figure'),
+    Output(component_id='proteins_graph',
+           component_property='figure'),
+    Output(component_id='grains_graph',
+          component_property='figure'),
+    Output(component_id='dairy_nuts_graph',
+           component_property='figure'),
+    Output(component_id='meal_summary',
+           component_property='children'),
+    Input(component_id='fruit_dd',
+          component_property='value'),
+    Input(component_id='vegetables_dd',
+          component_property='value'),
+    Input(component_id='proteins_dd',
+          component_property='value'),
+    Input(component_id='grains_dd',
+          component_property='value'),
+    Input(component_id='dairy_nuts_dd',
+          component_property='value')
+)
+def update_plot(fruit_value, veg_value, protein_value, grain_value, dairy_value):                   #This function is meant to update the plots based
+    # Helper function to create a bar chart                                                         #what the user inputs in a dropdown on the dashboard
+    def bar_fig(df, value, title):                                                                  #Graphs are created to show each food items calories when selected
+        if value:                                                                                   #Graphs of the grouped food categories are also shown
+            df = df[df['food_name'] == value]                                                       #so that users can compare different fruits or vegetables etc.
+            return px.bar(df, x='food_name', y='nf_calories', title=title)
+        return px.bar(df.head(1), x='food_name', y='nf_calories', title=title)
+    fruit_fig = bar_fig(fruits_df, fruit_value, title='Fruit Nutrition')
+    veg_fig = bar_fig(vegetables_df, veg_value, title='Vegetable Nutrition')
+    protein_fig = bar_fig(proteins_df, protein_value, title='Protein Nutrition')
+    grain_fig = bar_fig(grains_df, grain_value, title='Grain Nutrition')
+    dairy_nuts_fig = bar_fig(dairy_nuts_df, dairy_value, title='Dairy/Nuts Nutrition')
+    #get selected rows
+    fruit_row = fruits_df[fruits_df['food_name'] == fruit_value] if fruit_value else pd.DataFrame()
+    veg_row = vegetables_df[vegetables_df['food_name'] == veg_value] if veg_value else pd.DataFrame()
+    protein_row = proteins_df[proteins_df['food_name'] == protein_value] if protein_value else pd.DataFrame()
+    grain_row = grains_df[grains_df['food_name'] == grain_value] if grain_value else pd.DataFrame()
+    dairy_row = dairy_nuts_df[dairy_nuts_df['food_name'] == dairy_value] if dairy_value else pd.DataFrame()
+    #combine all selected rows
+    meal_df = pd.concat([fruit_row, veg_row, protein_row, grain_row, dairy_row])
+#print the statement
+    if not meal_df.empty:                                                                           #The last part of our function is an if statement that shows the
+        total_calories = meal_df['nf_calories'].sum()                                               #summary of macronutrients for a selected food items for a full meal
+        total_protein = meal_df['nf_protein'].sum()                                                 #that the user has created
+        total_fat = meal_df['nf_total_fat'].sum()
+        total_carbs = meal_df['nf_total_carbohydrate'].sum()
+
+        summary_text = f"Your full meal contains {total_calories:.0f} calories, " \
+                       f"{total_protein:.1f}g of protein, {total_fat:.1f}g of fat, and {total_carbs:.1f}g of carbohydrates."
+    else:
+        summary_text = 'Select items from each category to see your full meals nutrition summary'   #If items are not selected it tells the user to make a selection
+    return fruit_fig, veg_fig, protein_fig, grain_fig, dairy_nuts_fig, summary_text                 #The figures and summary are returned in the same order as the outputs
+
+
+if __name__ == '__main__':                                                                          #Runs the dashboard
+    app.run(debug=False)
+
+
+
+import dash                                                                                         #Import packages in order to create a dashboard
+from dash import dcc,html,Input,Output
+import plotly.express as px
+import pandas as pd
+
+                                                                                                                                    
+data = {'food_name':['2 scrambled eggs with spinach','greek yogurt (1 cup) with berries or honey', 'oatmeal (1/2 cup of oats)',          #A dictionary is created for potential food items for a
+                     'avocado toast','tuna salad','grilled chicken salad','veggie wrap','chickepea curry with rice','beef stir fry'],    #a selected meal like breakfast, lunch, or dinner
+        'calories':[180,200,250, 220, 250, 350,300,350,380],
+        'meal_type':['Breakfast','Breakfast','Breakfast','Lunch','Lunch','Lunch', 'Dinner','Dinner', 'Dinner']}
+foods_df = pd.DataFrame.from_dict(data)                                                                                                  #Then the dictionary is converted to a DataFrame
+
+#Food Variety Index Dashboard
+app = dash.Dash()                                                                         #A dashboard is created that contains dropdowns for a user to select
+#create dropdown                                                                          #either Breakfast, Lunch, or Dinner. Once the user selects a meal
+app.layout = html.Div(children=[                                                          #a corresponding graph with recommended food items will be outputed to the user
+    html.H1("Daily Bites", style={'textAlign': 'center'}),                                #using the @app.callback function
+#Dropdown menu
+    dcc.Dropdown(
+        id='meal_dropdown',
+        options=[
+            {'label': 'Breakfast', 'value': 'Breakfast'},
+            {'label': 'Lunch', 'value': 'Lunch'},
+            {'label': 'Dinner', 'value': 'Dinner'}
+        ]
+    ), dcc.Graph(id='fruit-graph')
+])
+
+#callback function
+@app.callback(Output(component_id='fruit-graph', component_property='figure'),
+    Input(component_id='meal_dropdown', component_property='value'))
+def update_graphs(selected_meal):
+    filtered_df = foods_df[foods_df['meal_type'] == selected_meal]
+#Calories vs Food Bar Chart
+    fig = px.bar(filtered_df,
+                 x= 'calories',
+                 y = 'food_name',
+                 title=' Calorie Breakdowns')
+#chart axis labels
+    fig.update_layout(xaxis_title='Calories',
+                      yaxis_title='Food Daily Bites',)
+    return fig
+
+if __name__ == '__main__':
+    app.run(debug=False)
